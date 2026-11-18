@@ -93,6 +93,11 @@
       <AdditionalDependencies>ddraw.lib;dwrite.lib;d3d11.lib;dsound.lib;gdiplus.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(PrintableSjisTunnel)'=='true'">
+    <ClCompile>
+      <PreprocessorDefinitions>VNTEXTPROXY_PRINTABLE_SJIS_TUNNEL;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="CompilerSpecific\CompilerHelper.h" />
     <ClInclude Include="CompilerSpecific\Enumerations.h" />

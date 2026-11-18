@@ -18,15 +18,12 @@ void Initialize()
     if (OriginalEntryPoint != nullptr)
         DetourDetach(&OriginalEntryPoint, &EntryPointHook);
 
-    // Uncomment for games that only work in a Japanese locale
-    // (and include LoaderDll.dll and LocaleEmulator.dll from https://github.com/xupefei/Locale-Emulator/releases)
-    /*
-    if (GetACP() != 932)
-    {
-        if (LocaleEmulator::Relaunch())
-            ExitProcess(0);
-    }
-    //*/
+#ifndef _DEBUG
+    // Release initialization runs at the EXE entry point, outside the loader lock.
+    // If the optional LE DLLs are missing, continue in the current locale.
+    if (!LocaleEmulator::ConsumeRelaunchMarker() && GetACP() != 932 && LocaleEmulator::Relaunch())
+        ExitProcess(0);
+#endif
 
     CompilerHelper::Init();
     Win32AToWAdapter::Init();

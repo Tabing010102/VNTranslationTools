@@ -74,13 +74,15 @@ A proxy d2d1.dll that hooks into the game and helps with making it display non-J
 * Load a custom font (.ttf/.ttc/.otf) from the game's folder and force the game to use it. The font file name should match the font name.
 * Reposition rendered characters for correct text display with proportional fonts (as many visual novel engines only do monospace). This currently works for TextOutA() and ID2D1RenderTarget::DrawText().
 * To a certain degree, make SJIS-only games Unicode compatible. This allows them not only to run on non-Japanese systems without crashing, but also to work with non-SJIS file paths and accept non-SJIS keyboard input (including from IMEs).
-* If the above is not sufficient for preventing crashes, VNTextProxy can also automatically relaunch the game using [Locale Emulator](https://github.com/xupefei/Locale-Emulator) on non-Japanese systems. Users don't need to install the emulator for this; instead, you should bundle LoaderDll.dll and LocaleEmulator.dll with the game.
+* Release builds automatically relaunch in a Japanese locale on non-932 systems when `LoaderDll.dll` and `LocaleEmulator.dll` from [Locale Emulator 2.5.0.1](https://github.com/xupefei/Locale-Emulator/releases/tag/v2.5.0.1) are next to the game EXE. No installation or system locale change is needed. The current process continues if the DLLs are absent or relaunch fails. Debug builds skip relaunch because their initialization still runs in `DllMain`.
 
 If the game doesn't reference d2d1.dll, you can use the files from one of the "AlternateProxies" subfolders to turn the DLL into a proxy for, say, version.dll. If the game doesn't reference any of the provided proxies, you can use [DLLProxyGenerator](https://github.com/nitrog0d/DLLProxyGenerator/releases/tag/v1.0.0) to make your own.
 
 Apart from this, chances are you'll need to make some changes to the source code.
-* In dllmain.cpp, you can uncomment the Locale Emulator relauncher and enable/disable GDI and Direct2D support as needed.
+* In dllmain.cpp, you can enable/disable GDI and Direct2D support as needed.
 * In EnginePatches.cpp, you can add any game-specific hooks you might need. Microsoft's [Detours](https://github.com/microsoft/Detours) library is already included.
+
+The original SJIS tunnel layout is still the default. For scripts encoded with printable tunnel trail bytes `0x21`–`0x3F` (skipping comma), build `VNTextProxy.vcxproj` with `/p:PrintableSjisTunnel=true`. The script encoder must use this same layout; do not use this option with unmodified VNTextPatch output.
 
 # Other VN tools
 Depending on your game's engine, you may also be interested in these other tools:

@@ -3,6 +3,8 @@
 class LocaleEmulator
 {
 public:
+	// Prevent a relaunch loop even if the child still reports a non-Japanese ACP.
+	static bool ConsumeRelaunchMarker();
 	static bool Relaunch();
 
 private:
@@ -44,19 +46,13 @@ private:
 		_SYSTEMTIME DaylightDate;
 	} REG_TZI_FORMAT;
 
+	// The LE 2.5.0.1 ABI uses 64-bit offsets even in Win32 processes.
 	typedef struct
 	{
 		USHORT Length;
 		USHORT MaximumLength;
-		union
-		{
-			PWSTR  Buffer;
-			ULONG64 Dummy;
-		};
-	} UNICODE_STRING3264, *PUNICODE_STRING3264;
-
-	typedef UNICODE_STRING3264 UNICODE_STRING64;
-	typedef PUNICODE_STRING3264 PUNICODE_STRING64;
+		ULONG64 Buffer;
+	} UNICODE_STRING64;
 
 	typedef struct
 	{
@@ -64,7 +60,7 @@ private:
 		UNICODE_STRING64    SubKey;
 		UNICODE_STRING64    ValueName;
 		ULONG               DataType;
-		PVOID64             Data;
+		ULONG64             Data;
 		ULONG64             DataSize;
 	} REGISTRY_ENTRY64;
 
@@ -84,13 +80,17 @@ private:
 		WCHAR                           DefaultFaceName[LF_FACESIZE];
 		RTL_TIME_ZONE_INFORMATION       Timezone;
 		ULONG64                         NumberOfRegistryRedirectionEntries;
-		REGISTRY_REDIRECTION_ENTRY64    RegistryReplacement[1];
 	} LOCALE_ENUMLATOR_ENVIRONMENT_BLOCK, * PLOCALE_ENUMLATOR_ENVIRONMENT_BLOCK, LEB, *PLEB;
 
-	typedef DWORD (WINAPI* LeCreateProcess_t)(
+	static_assert(sizeof(REGISTRY_ENTRY64) == 0x40);
+	static_assert(sizeof(REGISTRY_REDIRECTION_ENTRY64) == 0x80);
+	static_assert(offsetof(LEB, NumberOfRegistryRedirectionEntries) == 0x100);
+	static_assert(sizeof(LEB) == 0x108);
+
+	typedef LONG (WINAPI* LeCreateProcess_t)(
 		PLEB                    leb,
 		PCWSTR                  applicationName,
-		PCWSTR                  commandLine,
+		PWSTR                   commandLine,
 		PCWSTR                  currentDirectory,
 		ULONG                   creationFlags,
 		LPSTARTUPINFOW          startupInfo,
@@ -101,5 +101,5 @@ private:
 		HANDLE                  token
 	);
 
-	static LEB CreateLeb();
+	static std::vector<BYTE> CreateLeb();
 };
