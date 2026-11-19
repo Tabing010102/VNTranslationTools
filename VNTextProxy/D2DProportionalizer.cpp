@@ -129,7 +129,7 @@ void D2DProportionalizer::D2DDrawTextHook(
         return;
 
     if (!CustomFontName.empty())
-        pTextFormat = FontManager.FetchFont(CustomFontName, fontSize, Bold, Italic, Underline)->GetDWriteTextFormat();
+        pTextFormat = FetchFontForFace(CustomFontName, fontSize, Bold, Italic, Underline)->GetDWriteTextFormat();
 
     D2D1_RECT_F rect;
     rect.left = x;

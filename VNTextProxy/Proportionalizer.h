@@ -13,6 +13,7 @@ public:
 
 protected:
     static bool AdaptRenderArgs(const wchar_t* pText, int length, int fontSize, int& x, int& y);
+    static Font* FetchFontForFace(const std::wstring& faceName, int height, bool bold, bool italic, bool underline);
     
     static inline FontManager FontManager{};
     static inline bool Bold{};
