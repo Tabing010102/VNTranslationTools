@@ -4,7 +4,7 @@ using namespace std;
 
 Font::Font(const LOGFONTW& info)
 {
-    _dc = CreateCompatibleDC(GetDC(nullptr));
+    _dc = CreateCompatibleDC(nullptr);
     _info = info;
     _gdiHandle = CreateFontIndirectW(&info);
     _pDWriteTextFormat = nullptr;
@@ -30,11 +30,11 @@ Font::~Font()
         _pDWriteTextFormat = nullptr;
     }
 
-    DeleteObject(_gdiHandle);
-    _gdiHandle = nullptr;
-
     DeleteDC(_dc);
     _dc = nullptr;
+
+    DeleteObject(_gdiHandle);
+    _gdiHandle = nullptr;
 }
 
 const LOGFONTW* Font::GetInfo() const

@@ -43,6 +43,52 @@ static bool SameGlyph(HDC dc, UINT tunnel, WCHAR unicode)
         a.gmBlackBoxX == w.gmBlackBoxX && a.gmBlackBoxY == w.gmBlackBoxY;
 }
 
+static HFONT CreateGameFont(int height)
+{
+    return CreateFontA(height, 11, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, SHIFTJIS_CHARSET,
+        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, FIXED_PITCH, "MS Gothic");
+}
+
+static bool CheckSizeChanges(FILE* result)
+{
+    HDC dc = CreateCompatibleDC(nullptr);
+    HFONT smallFont = CreateGameFont(-12);
+    HFONT independent = CreateGameFont(-12);
+    const bool separate = smallFont != nullptr && independent != nullptr && smallFont != independent;
+    HGDIOBJ original = SelectObject(dc, smallFont);
+    TEXTMETRICW smallMetrics{}, largeMetrics{};
+    GetTextMetricsW(dc, &smallMetrics);
+
+    // Same order as MONOMONO: delete the old font before creating and selecting
+    // the new one, including when the old font is still selected into the DC.
+    const bool deleted = DeleteObject(smallFont) != FALSE;
+    HFONT large = deleted ? CreateGameFont(-26) : nullptr;
+    if (large != nullptr)
+        SelectObject(dc, large);
+    GetTextMetricsW(dc, &largeMetrics);
+    const bool grew = large != nullptr && GetCurrentObject(dc, OBJ_FONT) == large &&
+        largeMetrics.tmHeight > smallMetrics.tmHeight;
+
+    HDC stockDc = CreateCompatibleDC(nullptr);
+    HGDIOBJ stockFont = GetCurrentObject(stockDc, OBJ_FONT);
+    const bool stockKept = stockFont != nullptr && TextOutA(stockDc, 0, 0, "ABC", 3) &&
+        GetCurrentObject(stockDc, OBJ_FONT) == stockFont;
+    const bool pass = separate && deleted && grew && stockKept;
+    fprintf(result, "independent=%d deleted=%d small=%ld large=%ld stockKept=%d sizesPass=%d\n",
+        separate, deleted, smallMetrics.tmHeight, largeMetrics.tmHeight, stockKept, pass);
+
+    DeleteDC(stockDc);
+    SelectObject(dc, original);
+    if (large != nullptr)
+        DeleteObject(large);
+    if (!deleted)
+        DeleteObject(smallFont);
+    if (independent != smallFont)
+        DeleteObject(independent);
+    DeleteDC(dc);
+    return pass;
+}
+
 int wmain(int argc, wchar_t* argv[])
 {
     timeGetTime(); // Force a normal WINMM import, just like the game.
@@ -53,8 +99,7 @@ int wmain(int argc, wchar_t* argv[])
     const bool noFont = argc > 1 && wcscmp(argv[1], L"--no-font") == 0;
     // Reproduce MONOMONO's CreateFontA request for a Shift-JIS font.
     HDC dc = CreateCompatibleDC(nullptr);
-    HFONT font = CreateFontA(-26, 11, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, SHIFTJIS_CHARSET,
-        OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, DEFAULT_QUALITY, FIXED_PITCH, "MS Gothic");
+    HFONT font = CreateGameFont(-26);
     HGDIOBJ previous = SelectObject(dc, font);
     LOGFONTW lf{};
     GetObjectW(font, sizeof(lf), &lf);
@@ -76,9 +121,10 @@ int wmain(int argc, wchar_t* argv[])
 
     fprintf(result, "oem=%u requestedCharset=%u face=%s selectedCharset=%d localFile=%d glyphs=%d outlines=%d pass=%d\n",
         GetOEMCP(), lf.lfCharSet, selectedFace, charset, local, glyphs, outlines, pass);
+    const bool sizesPass = CheckSizeChanges(result);
     fclose(result);
     SelectObject(dc, previous);
     DeleteObject(font);
     DeleteDC(dc);
-    return pass ? 0 : 1;
+    return pass && sizesPass ? 0 : 1;
 }

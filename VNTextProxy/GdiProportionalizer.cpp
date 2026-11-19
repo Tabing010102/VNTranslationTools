@@ -13,8 +13,6 @@ void GdiProportionalizer::Init()
             { "CreateFontIndirectA", CreateFontIndirectAHook },
             { "CreateFontW", CreateFontWHook },
             { "CreateFontIndirectW", CreateFontIndirectWHook },
-            { "SelectObject", SelectObjectHook },
-            { "DeleteObject", DeleteObjectHook },
             { "GetTextExtentPointA", GetTextExtentPointAHook },
             { "GetTextExtentPoint32A", GetTextExtentPoint32AHook },
             { "TextOutA", TextOutAHook },
@@ -126,32 +124,18 @@ HFONT GdiProportionalizer::CreateFontWHook(int cHeight, int cWidth, int cEscapem
 
 HFONT GdiProportionalizer::CreateFontIndirectWHook(LOGFONTW* pFontInfo)
 {
-    if (CustomFontName.empty())
+    LOGFONTW info = *pFontInfo;
+    if (!CustomFontName.empty())
     {
-        LastFontName = pFontInfo->lfFaceName;
-        return FontManager.FetchFont(*pFontInfo)->GetGdiHandle();
+        wcscpy_s(info.lfFaceName, CustomFontName.c_str());
+        info.lfCharSet = GetFontCharset(CustomFontName);
+        info.lfWidth = 0; // Keep the replacement face's natural proportions.
     }
+    LastFontName = info.lfFaceName;
 
-    LastFontName = CustomFontName;
-    return FetchFontForFace(CustomFontName, pFontInfo->lfHeight, Bold, Italic, Underline)->GetGdiHandle();
-}
-
-HGDIOBJ GdiProportionalizer::SelectObjectHook(HDC hdc, HGDIOBJ obj)
-{
-    Font* pFont = FontManager.GetFont(static_cast<HFONT>(obj));
-    if (pFont != nullptr)
-        CurrentFonts[hdc] = pFont;
-
-    return SelectObject(hdc, obj);
-}
-
-BOOL GdiProportionalizer::DeleteObjectHook(HGDIOBJ obj)
-{
-    Font* pFont = FontManager.GetFont(static_cast<HFONT>(obj));
-    if (pFont != nullptr)
-        return false;
-
-    return DeleteObject(obj);
+    // The caller owns this handle. In particular, ShiinaRio aborts a font/size
+    // change when it cannot delete the old HFONT. Never hand out a cached font.
+    return CreateFontIndirectW(&info);
 }
 
 BOOL GdiProportionalizer::GetTextExtentPointAHook(HDC hdc, LPCSTR lpString, int c, LPSIZE lpsz)
@@ -169,23 +153,30 @@ BOOL GdiProportionalizer::GetTextExtentPoint32AHook(HDC hdc, LPCSTR lpString, in
 BOOL GdiProportionalizer::TextOutAHook(HDC dc, int x, int y, LPCSTR pString, int count)
 {
     wstring text = SjisTunnelEncoding::Decode(pString, count);
-    Font* pFont = CurrentFonts[dc];
-    if (pFont == nullptr)
+    LOGFONTW info{};
+    if (GetObjectW(GetCurrentObject(dc, OBJ_FONT), sizeof(info), &info) != sizeof(info))
+        return TextOutW(dc, x, y, text.data(), text.size());
+
+    bool restyle = false;
+    if (!CustomFontName.empty() && _wcsicmp(info.lfFaceName, CustomFontName.c_str()) == 0)
     {
-        pFont = FontManager.FetchFont(L"System", 12, false, false, false);
-        SelectObjectHook(dc, pFont->GetGdiHandle());
+        const LONG weight = Bold ? max(info.lfWeight, FW_BOLD) : info.lfWeight;
+        const BYTE italic = info.lfItalic || Italic;
+        const BYTE underline = info.lfUnderline || Underline;
+        restyle = weight != info.lfWeight || italic != info.lfItalic || underline != info.lfUnderline;
+        info.lfWeight = weight;
+        info.lfItalic = italic;
+        info.lfUnderline = underline;
     }
 
-    if (!AdaptRenderArgs(text.c_str(), text.size(), pFont->GetHeight(), x, y))
+    if (!AdaptRenderArgs(text.c_str(), text.size(), info.lfHeight, x, y, &info))
         return false;
 
-    if (!CustomFontName.empty() && (pFont->IsBold() != Bold || pFont->IsItalic() != Italic || pFont->IsUnderline() != Underline))
-    {
-        pFont = FetchFontForFace(CustomFontName, pFont->GetHeight(), Bold, Italic, Underline);
-        SelectObjectHook(dc, pFont->GetGdiHandle());
-    }
-
-    return TextOutW(dc, x, y, text.data(), text.size());
+    HGDIOBJ previous = restyle ? SelectObject(dc, FontManager.FetchFont(info)->GetGdiHandle()) : nullptr;
+    const BOOL result = TextOutW(dc, x, y, text.data(), text.size());
+    if (previous != nullptr && previous != HGDI_ERROR)
+        SelectObject(dc, previous);
+    return result;
 }
 
 DWORD GdiProportionalizer::GetGlyphOutlineAHook(HDC hdc, UINT uChar, UINT fuFormat, LPGLYPHMETRICS lpgm, DWORD cjBuffer, LPVOID pvBuffer, MAT2* lpmat2)

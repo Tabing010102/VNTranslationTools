@@ -50,21 +50,6 @@ Font* FontManager::FetchFont(const LOGFONTW& fontInfo)
     return pFont;
 }
 
-Font* FontManager::GetFont(HFONT handle)
-{
-    auto it = std::ranges::find_if(_fonts, [=](Font* pFont) { return pFont->GetGdiHandle() == handle; });
-    return it != _fonts.end() ? *it : nullptr;
-}
-
-int FontManager::GetKernAmount(HFONT handle, wchar_t first, wchar_t second)
-{
-    Font* pFont = GetFont(handle);
-    if (pFont == nullptr)
-        return 0;
-
-    return pFont->GetKernAmount(first, second);
-}
-
 bool FontManager::FontInfosEqual(const LOGFONTW* pInfo1, const LOGFONTW* pInfo2)
 {
     return wcscmp(pInfo1->lfFaceName, pInfo2->lfFaceName) == 0 &&

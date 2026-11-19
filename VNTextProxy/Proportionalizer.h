@@ -12,7 +12,8 @@ public:
     static inline int LastLineEnd;
 
 protected:
-    static bool AdaptRenderArgs(const wchar_t* pText, int length, int fontSize, int& x, int& y);
+    static bool AdaptRenderArgs(const wchar_t* pText, int length, int fontSize, int& x, int& y, const LOGFONTW* pGdiFontInfo = nullptr);
+    static BYTE GetFontCharset(const std::wstring& faceName);
     static Font* FetchFontForFace(const std::wstring& faceName, int height, bool bold, bool italic, bool underline);
     
     static inline FontManager FontManager{};
