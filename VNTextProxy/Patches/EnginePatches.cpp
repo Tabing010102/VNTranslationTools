@@ -11,7 +11,17 @@ namespace
         auto* image = reinterpret_cast<BYTE*>(GetModuleHandleW(nullptr));
         auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(image);
         auto* pe = reinterpret_cast<const IMAGE_NT_HEADERS32*>(image + dos->e_lfanew);
-        if (pe->FileHeader.TimeDateStamp != 0x53DB005D || pe->OptionalHeader.SizeOfImage != 0xB07000)
+        // Enigma Virtual Box appends sections and replaces the import and TLS
+        // directories, so SizeOfImage grows. The original sections stay
+        // byte-identical; identify the build by their content instead.
+        if (pe->FileHeader.TimeDateStamp != 0x53DB005D || pe->OptionalHeader.SizeOfImage < 0xB07000)
+            return;
+
+        // The original KERNEL32 lookup entry for IAT slot RVA 0xA12C4 must name Sleep.
+        constexpr DWORD sleepLookup = 0xB7D50;
+        constexpr DWORD sleepHintName = 0xB8020;
+        if (*reinterpret_cast<const DWORD*>(image + sleepLookup) != sleepHintName ||
+            memcmp(image + sleepHintName + 2, "Sleep", sizeof("Sleep")) != 0)
             return;
 
         constexpr BYTE original[] = {
