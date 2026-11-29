@@ -9,7 +9,7 @@ Font::Font(const LOGFONTW& info)
     _gdiHandle = CreateFontIndirectW(&info);
     _pDWriteTextFormat = nullptr;
 
-    SelectObject(_dc, _gdiHandle);
+    GdiProportionalizer::OrigSelectObject(_dc, _gdiHandle);
 
     DWORD numKernings = GetKerningPairsW(_dc, 0, nullptr);
     vector<KERNINGPAIR> kernings(numKernings);
@@ -30,7 +30,7 @@ Font::~Font()
         _pDWriteTextFormat = nullptr;
     }
 
-    DeleteObject(_gdiHandle);
+    GdiProportionalizer::OrigDeleteObject(_gdiHandle);
     _gdiHandle = nullptr;
 
     DeleteDC(_dc);
@@ -120,5 +120,35 @@ int Font::MeasureStringWidth(const wstring& str)
         width += MeasureCharWidth(c);
     }
     return width;
+}
+
+static int ReadFontUInt16(HDC dc, DWORD table, DWORD offset)
+{
+    BYTE value[2];
+    if (GetFontData(dc, table, offset, value, sizeof(value)) != sizeof(value))
+        return -1;
+    return (value[0] << 8) | value[1];
+}
+
+int Font::GetEmBoxAscent()
+{
+    if (_emBoxAscent > 0)
+        return _emBoxAscent;
+
+    constexpr DWORD os2Table = 'O' | ('S' << 8) | ('/' << 16) | ('2' << 24);
+    constexpr DWORD headTable = 'h' | ('e' << 8) | ('a' << 16) | ('d' << 24);
+    int typoAscender = ReadFontUInt16(_dc, os2Table, 68);
+    int unitsPerEm = ReadFontUInt16(_dc, headTable, 18);
+    if (typoAscender <= 0 || typoAscender >= 0x8000 || unitsPerEm <= 0)
+    {
+        // Source Han Sans puts its em box at 880/-120 of 1000 units.
+        typoAscender = 880;
+        unitsPerEm = 1000;
+    }
+
+    int em = abs(_info.lfHeight);
+    _emBoxAscent = (em * typoAscender + unitsPerEm - 1) / unitsPerEm;
+    _emBoxAscent = max(1, min(em, _emBoxAscent));
+    return _emBoxAscent;
 }
 

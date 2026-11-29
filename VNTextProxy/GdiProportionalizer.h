@@ -4,6 +4,15 @@ class GdiProportionalizer : public Proportionalizer
 {
 public:
     static void Init();
+    static void SetPalModule(HMODULE module);
+    static bool ContainsJapaneseCharacters(const wchar_t* text);
+    static void ResetTextTracking();
+
+    // Trampoline pointers to the REAL GDI functions (after DetourAttach).
+    // Use these instead of calling SelectObject/DeleteObject directly
+    // to avoid recursion through our Detour hooks.
+    static inline decltype(&::SelectObject) OrigSelectObject = &::SelectObject;
+    static inline decltype(&::DeleteObject) OrigDeleteObject = &::DeleteObject;
 
 private:
     static int __stdcall EnumFontsAHook(HDC hdc, LPCSTR lpLogfont, FONTENUMPROCA lpProc, LPARAM lParam);
@@ -24,6 +33,7 @@ private:
     static BOOL __stdcall GetTextExtentPoint32AHook(HDC hdc, LPCSTR lpString, int c, LPSIZE psizl);
     static BOOL __stdcall TextOutAHook(HDC dc, int x, int y, LPCSTR pString, int count);
     static DWORD __stdcall GetGlyphOutlineAHook(HDC hdc, UINT uChar, UINT fuFormat, LPGLYPHMETRICS lpgm, DWORD cjBuffer, LPVOID pvBuffer, MAT2* lpmat2);
+    static BOOL __stdcall GetTextMetricsAHook(HDC hdc, LPTEXTMETRICA lptm);
 
     static inline std::map<HDC, Font*> CurrentFonts{};
 
@@ -31,6 +41,10 @@ private:
     static LOGFONTW ConvertLogFontAToW(const LOGFONTA& logFontA);
 
     static TEXTMETRICA ConvertTextMetricWToA(const TEXTMETRICW& textMetricW);
+
+    // Helper functions for control code processing
+    static bool ProcessControlCode(const unsigned char* pos);
+    static void ApplyFontState(HDC hdc);
 
     struct EnumFontsContext
     {

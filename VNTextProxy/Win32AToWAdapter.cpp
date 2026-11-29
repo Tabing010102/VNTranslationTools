@@ -1,9 +1,33 @@
 #include "pch.h"
+#include "SharedConstants.h"
+#include "PillarboxedState.h"
+#include "Util/Logger.h"
 
 using namespace std;
 
+#define winapi_log(...) proxy_log(LogCategory::HOOKS, __VA_ARGS__)
+
+namespace
+{
+    using CreateWindowExAFunction = decltype(&CreateWindowExA);
+    CreateWindowExAFunction OriginalCreateWindowExA = nullptr;
+
+    UINT GetRealACP()
+    {
+        HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+        auto getACP = kernel32 != nullptr
+            ? reinterpret_cast<UINT(WINAPI*)()>(GetProcAddress(kernel32, "GetACP"))
+            : nullptr;
+        return getACP != nullptr ? getACP() : 0;
+    }
+}
+
 void Win32AToWAdapter::Init()
 {
+    HMODULE user32 = GetModuleHandleW(L"user32.dll");
+    if (user32 != nullptr)
+        OriginalCreateWindowExA = reinterpret_cast<CreateWindowExAFunction>(GetProcAddress(user32, "CreateWindowExA"));
+
     ImeListener::Init();
     ImeListener::OnCompositionEnded = HandleImeCompositionEnded;
 
@@ -41,7 +65,10 @@ void Win32AToWAdapter::Init()
             { "RegQueryValueExA", RegQueryValueExAHook },
             { "RegSetValueExA", RegSetValueExAHook },
 
+            { "CreateWindowExA", CreateWindowExAHook },
             { "SetWindowLongA", SetWindowLongAHook },
+            { "SetWindowPos", SetWindowPosHook },
+            { "ShowWindow", ShowWindowHook },
             { "DestroyWindow", DestroyWindowHook },
             { "PeekMessageA", PeekMessageAHook },
             { "GetMessageA", GetMessageAHook },
@@ -57,6 +84,11 @@ void Win32AToWAdapter::Init()
             { "EnumDisplaySettingsA", EnumDisplaySettingsAHook },
             { "ChangeDisplaySettingsA", ChangeDisplaySettingsAHook },
             { "ChangeDisplaySettingsExA", ChangeDisplaySettingsExAHook },
+
+            { "ClipCursor", ClipCursorHook },
+            { "GetCursorPos", GetCursorPosHook },
+            { "SetCursorPos", SetCursorPosHook },
+            { "GetClientRect", GetClientRectHook },
 
             { "DirectDrawEnumerateA", DirectDrawEnumerateAHook },
             { "DirectDrawEnumerateExA", DirectDrawEnumerateExAHook },
@@ -440,14 +472,129 @@ LSTATUS Win32AToWAdapter::RegSetValueExAHook(HKEY hKey, LPCSTR lpValueName, DWOR
     return RegSetValueExW(hKey, lpValueName != nullptr ? SjisTunnelEncoding::Decode(lpValueName).c_str() : nullptr, 0, dwType, (BYTE*)dataW.data(), dataW.size() * sizeof(wchar_t));
 }
 
+HWND Win32AToWAdapter::CreateWindowExAHook(DWORD dwExStyle, LPCSTR lpClassName, LPCSTR lpWindowName,
+    DWORD dwStyle, int X, int Y, int nWidth, int nHeight, HWND hWndParent, HMENU hMenu, HINSTANCE hInstance, LPVOID lpParam)
+{
+    // Locale Emulator has already arranged for the native A API to use CP932.
+    // Passing the strings through the tunnel decoder in that case double-converts
+    // the title bar (while the translated text still needs the normal adapter).
+    if (OriginalCreateWindowExA != nullptr && GetRealACP() == 932)
+    {
+        HWND hWnd = OriginalCreateWindowExA(
+            dwExStyle, lpClassName, lpWindowName, dwStyle, X, Y, nWidth, nHeight,
+            hWndParent, hMenu, hInstance, lpParam);
+
+        if (RuntimeConfig::PillarboxedFullscreen() && lpClassName && hWndParent == nullptr && PillarboxedState::g_mainGameWindow == nullptr)
+        {
+            if (dwStyle & WS_OVERLAPPEDWINDOW || dwStyle & WS_POPUP)
+                PillarboxedState::g_mainGameWindow = hWnd;
+        }
+
+        return hWnd;
+    }
+
+    winapi_log("CreateWindowExA: class=%s, title=%s, style=0x%x, exStyle=0x%x, pos=(%d,%d), size=%dx%d",
+        lpClassName ? lpClassName : "(null)",
+        lpWindowName ? lpWindowName : "(null)",
+        dwStyle, dwExStyle, X, Y, nWidth, nHeight);
+
+    HWND hWnd = CreateWindowExW(
+        dwExStyle,
+        lpClassName ? SjisTunnelEncoding::Decode(lpClassName).c_str() : nullptr,
+        lpWindowName ? SjisTunnelEncoding::Decode(lpWindowName).c_str() : nullptr,
+        dwStyle, X, Y, nWidth, nHeight, hWndParent, hMenu, hInstance, lpParam);
+
+    winapi_log("  -> HWND=0x%p", hWnd);
+
+    // Track the main game window (FlyableHeart class with no parent)
+    // Only track if pillarboxedFullscreen is enabled
+    if (RuntimeConfig::PillarboxedFullscreen() && lpClassName && hWndParent == nullptr && PillarboxedState::g_mainGameWindow == nullptr)
+    {
+        // Check if this looks like the main game window (not a child or popup)
+        if (dwStyle & WS_OVERLAPPEDWINDOW || dwStyle & WS_POPUP)
+        {
+            PillarboxedState::g_mainGameWindow = hWnd;
+            winapi_log("  [Pillarboxed] Tracking as main game window");
+        }
+    }
+
+    return hWnd;
+}
+
 LONG Win32AToWAdapter::SetWindowLongAHook(HWND hWnd, int nIndex, LONG dwNewLong)
 {
+    const char* indexName = "unknown";
+    switch (nIndex) {
+        case GWL_STYLE: indexName = "GWL_STYLE"; break;
+        case GWL_EXSTYLE: indexName = "GWL_EXSTYLE"; break;
+        case GWL_WNDPROC: indexName = "GWL_WNDPROC"; break;
+        case GWL_USERDATA: indexName = "GWL_USERDATA"; break;
+    }
+    winapi_log("SetWindowLongA: hWnd=0x%p, nIndex=%s(%d), dwNewLong=0x%x, isMainWnd=%d, pillarboxedActive=%d",
+        hWnd, indexName, nIndex, dwNewLong,
+        (hWnd == PillarboxedState::g_mainGameWindow) ? 1 : 0,
+        PillarboxedState::g_pillarboxedActive ? 1 : 0);
+
+    // Block window style changes when pillarboxed mode is active (we manage the window ourselves)
+    // Only do this if pillarboxedFullscreen is enabled in config
+    if (RuntimeConfig::PillarboxedFullscreen() && PillarboxedState::g_pillarboxedActive && hWnd == PillarboxedState::g_mainGameWindow)
+    {
+        if (nIndex == GWL_STYLE || nIndex == GWL_EXSTYLE)
+        {
+            winapi_log("  [Pillarboxed] BLOCKED style change");
+            return GetWindowLongA(hWnd, nIndex);  // Return current value as if it succeeded
+        }
+    }
+
     // Manually keep track of window procedures as we can't rely on GetWindowLong() to give us the real one
     // (may return a fake value for use with CallWindowProc)
     if (nIndex == GWL_WNDPROC)
         WindowProcs[hWnd] = (WNDPROC)dwNewLong;
 
+    winapi_log("  [SetWindowLongA] ALLOWED");
     return SetWindowLongA(hWnd, nIndex, dwNewLong);
+}
+
+BOOL Win32AToWAdapter::SetWindowPosHook(HWND hWnd, HWND hWndInsertAfter, int X, int Y, int cx, int cy, UINT uFlags)
+{
+    winapi_log("SetWindowPos: hWnd=0x%p, pos=(%d,%d), size=%dx%d, flags=0x%x, isMainWnd=%d, pillarboxedActive=%d",
+        hWnd, X, Y, cx, cy, uFlags,
+        (hWnd == PillarboxedState::g_mainGameWindow) ? 1 : 0,
+        PillarboxedState::g_pillarboxedActive ? 1 : 0);
+
+    // Block window position/size changes when pillarboxed mode is active (we manage this ourselves)
+    // Only do this if pillarboxedFullscreen is enabled in config
+    if (RuntimeConfig::PillarboxedFullscreen() && PillarboxedState::g_pillarboxedActive && hWnd == PillarboxedState::g_mainGameWindow)
+    {
+        winapi_log("  [Pillarboxed] BLOCKED position/size change");
+        return TRUE;  // Pretend it succeeded
+    }
+
+    winapi_log("  [SetWindowPos] ALLOWED");
+    return SetWindowPos(hWnd, hWndInsertAfter, X, Y, cx, cy, uFlags);
+}
+
+BOOL Win32AToWAdapter::ShowWindowHook(HWND hWnd, int nCmdShow)
+{
+    const char* cmdName = "unknown";
+    switch (nCmdShow) {
+        case SW_HIDE: cmdName = "SW_HIDE"; break;
+        case SW_SHOWNORMAL: cmdName = "SW_SHOWNORMAL"; break;
+        case SW_SHOWMINIMIZED: cmdName = "SW_SHOWMINIMIZED"; break;
+        case SW_SHOWMAXIMIZED: cmdName = "SW_SHOWMAXIMIZED"; break;
+        case SW_SHOWNOACTIVATE: cmdName = "SW_SHOWNOACTIVATE"; break;
+        case SW_SHOW: cmdName = "SW_SHOW"; break;
+        case SW_MINIMIZE: cmdName = "SW_MINIMIZE"; break;
+        case SW_SHOWMINNOACTIVE: cmdName = "SW_SHOWMINNOACTIVE"; break;
+        case SW_SHOWNA: cmdName = "SW_SHOWNA"; break;
+        case SW_RESTORE: cmdName = "SW_RESTORE"; break;
+    }
+    winapi_log("ShowWindow: hWnd=0x%p, nCmdShow=%s(%d), isMainWnd=%d, pillarboxedActive=%d",
+        hWnd, cmdName, nCmdShow,
+        (hWnd == PillarboxedState::g_mainGameWindow) ? 1 : 0,
+        PillarboxedState::g_pillarboxedActive ? 1 : 0);
+
+    return ShowWindow(hWnd, nCmdShow);
 }
 
 BOOL Win32AToWAdapter::DestroyWindowHook(HWND hWnd)
@@ -667,32 +814,82 @@ BOOL Win32AToWAdapter::EnumDisplaySettingsAHook(LPCSTR lpszDeviceName, DWORD iMo
 
 LONG Win32AToWAdapter::ChangeDisplaySettingsAHook(DEVMODEA* lpDevMode, DWORD dwFlags)
 {
+    // Auto-detect widescreen: if game requests a widescreen resolution, override to raw mode
+    if (RuntimeConfig::PillarboxedFullscreen() && lpDevMode != nullptr && lpDevMode->dmPelsHeight > 0)
+    {
+        float requestedAspect = (float)lpDevMode->dmPelsWidth / (float)lpDevMode->dmPelsHeight;
+        if (requestedAspect >= 1.5f)
+        {
+            winapi_log("ChangeDisplaySettingsA: %dx%d - widescreen (%.2f:1), overriding to raw mode",
+                lpDevMode->dmPelsWidth, lpDevMode->dmPelsHeight, requestedAspect);
+            RuntimeConfig::OverrideToRaw();
+        }
+    }
+
+    // If pillarboxedFullscreen is disabled, pass through to original function
+    if (!RuntimeConfig::PillarboxedFullscreen())
+    {
+        if (lpDevMode != nullptr)
+        {
+            DEVMODEW devModeW = ConvertDevModeAToW(*lpDevMode);
+            return ChangeDisplaySettingsW(&devModeW, dwFlags);
+        }
+        return ChangeDisplaySettingsW(nullptr, dwFlags);
+    }
+
     if (lpDevMode != nullptr)
     {
-        DEVMODEW devModeW = ConvertDevModeAToW(*lpDevMode);
-        return ChangeDisplaySettingsW(&devModeW, dwFlags);
+        winapi_log("ChangeDisplaySettingsA: %dx%d, %d bpp, %d Hz, flags=0x%x",
+            lpDevMode->dmPelsWidth, lpDevMode->dmPelsHeight,
+            lpDevMode->dmBitsPerPel, lpDevMode->dmDisplayFrequency, dwFlags);
+
+        // Block ALL display mode changes - we always use pillarboxed windowed mode
+        winapi_log("  [Pillarboxed] BLOCKED - returning DISP_CHANGE_SUCCESSFUL without changing mode");
+        return DISP_CHANGE_SUCCESSFUL;
     }
     else
     {
+        winapi_log("ChangeDisplaySettingsA: lpDevMode=NULL (restore), flags=0x%x", dwFlags);
+
+        // Block restore when pillarboxed (game is returning to windowed, Reset() handles this)
+        if (PillarboxedState::g_pillarboxedActive)
+        {
+            winapi_log("  [Pillarboxed] BLOCKED restore - returning DISP_CHANGE_SUCCESSFUL");
+            return DISP_CHANGE_SUCCESSFUL;
+        }
+
         return ChangeDisplaySettingsW(nullptr, dwFlags);
     }
 }
 
 LONG Win32AToWAdapter::ChangeDisplaySettingsExAHook(LPCSTR lpszDeviceName, DEVMODEA* lpDevMode, HWND hwnd, DWORD dwflags, LPVOID lParam)
 {
-    if (lpDevMode != nullptr)
+    // Auto-detect widescreen: if game requests a widescreen resolution, override to raw mode
+    if (RuntimeConfig::PillarboxedFullscreen() && lpDevMode != nullptr && lpDevMode->dmPelsHeight > 0)
     {
-        DEVMODEW devModeW = ConvertDevModeAToW(*lpDevMode);
-        return ChangeDisplaySettingsExW(
-            lpszDeviceName != nullptr ? SjisTunnelEncoding::Decode(lpszDeviceName).c_str() : nullptr,
-            &devModeW,
-            hwnd,
-            dwflags,
-            lParam
-        );
+        float requestedAspect = (float)lpDevMode->dmPelsWidth / (float)lpDevMode->dmPelsHeight;
+        if (requestedAspect >= 1.5f)
+        {
+            winapi_log("ChangeDisplaySettingsExA: %dx%d - widescreen (%.2f:1), overriding to raw mode",
+                lpDevMode->dmPelsWidth, lpDevMode->dmPelsHeight, requestedAspect);
+            RuntimeConfig::OverrideToRaw();
+        }
     }
-    else
+
+    // If pillarboxedFullscreen is disabled, pass through to original function
+    if (!RuntimeConfig::PillarboxedFullscreen())
     {
+        if (lpDevMode != nullptr)
+        {
+            DEVMODEW devModeW = ConvertDevModeAToW(*lpDevMode);
+            return ChangeDisplaySettingsExW(
+                lpszDeviceName != nullptr ? SjisTunnelEncoding::Decode(lpszDeviceName).c_str() : nullptr,
+                &devModeW,
+                hwnd,
+                dwflags,
+                lParam
+            );
+        }
         return ChangeDisplaySettingsExW(
             lpszDeviceName != nullptr ? SjisTunnelEncoding::Decode(lpszDeviceName).c_str() : nullptr,
             nullptr,
@@ -701,6 +898,126 @@ LONG Win32AToWAdapter::ChangeDisplaySettingsExAHook(LPCSTR lpszDeviceName, DEVMO
             lParam
         );
     }
+
+    if (lpDevMode != nullptr)
+    {
+        winapi_log("ChangeDisplaySettingsExA: device=%s, %dx%d, %d bpp, %d Hz, flags=0x%x",
+            lpszDeviceName ? lpszDeviceName : "(null)",
+            lpDevMode->dmPelsWidth, lpDevMode->dmPelsHeight,
+            lpDevMode->dmBitsPerPel, lpDevMode->dmDisplayFrequency, dwflags);
+
+        // Block ALL display mode changes - we always use pillarboxed windowed mode
+        // This handles both:
+        // 1. When already in pillarboxed mode (g_pillarboxedActive=true)
+        // 2. When transitioning from windowed to fullscreen via game menu (g_pillarboxedActive=false)
+        // The Reset() hook will handle the actual pillarboxed setup
+        winapi_log("  [Pillarboxed] BLOCKED - returning DISP_CHANGE_SUCCESSFUL without changing mode");
+        return DISP_CHANGE_SUCCESSFUL;
+    }
+    else
+    {
+        winapi_log("ChangeDisplaySettingsExA: device=%s, lpDevMode=NULL (restore), flags=0x%x",
+            lpszDeviceName ? lpszDeviceName : "(null)", dwflags);
+
+        // Block restore when pillarboxed (game is returning to windowed, Reset() handles this)
+        if (PillarboxedState::g_pillarboxedActive)
+        {
+            winapi_log("  [Pillarboxed] BLOCKED restore - returning DISP_CHANGE_SUCCESSFUL");
+            return DISP_CHANGE_SUCCESSFUL;
+        }
+
+        LONG result = ChangeDisplaySettingsExW(
+            lpszDeviceName != nullptr ? SjisTunnelEncoding::Decode(lpszDeviceName).c_str() : nullptr,
+            nullptr,
+            hwnd,
+            dwflags,
+            lParam
+        );
+        winapi_log("  -> result=%d", result);
+        return result;
+    }
+}
+
+BOOL Win32AToWAdapter::ClipCursorHook(const RECT* lpRect)
+{
+    // Only apply pillarboxed coordinate transformation if feature is enabled
+    if (RuntimeConfig::PillarboxedFullscreen() && PillarboxedState::g_pillarboxedActive)
+    {
+        // Cursor clipping hardcoded to disabled - allow cursor to move freely
+        winapi_log("ClipCursor: pillarboxed mode, clipping disabled - unclipping cursor");
+        return ClipCursor(nullptr);
+
+        if (lpRect != nullptr)
+        {
+            // Transform game-space clip rect to screen-space
+            RECT screenRect;
+            PillarboxedState::GameRectToScreen(*lpRect, screenRect);
+
+            winapi_log("ClipCursor: game=(%d,%d)-(%d,%d) -> screen=(%d,%d)-(%d,%d)",
+                lpRect->left, lpRect->top, lpRect->right, lpRect->bottom,
+                screenRect.left, screenRect.top, screenRect.right, screenRect.bottom);
+
+            return ClipCursor(&screenRect);
+        }
+    }
+
+    // Not in pillarboxed mode or feature disabled, pass through
+    return ClipCursor(lpRect);
+}
+
+BOOL Win32AToWAdapter::GetCursorPosHook(LPPOINT lpPoint)
+{
+    BOOL result = GetCursorPos(lpPoint);
+
+    // Only apply pillarboxed coordinate transformation if feature is enabled
+    if (result && RuntimeConfig::PillarboxedFullscreen() && PillarboxedState::g_pillarboxedActive && lpPoint != nullptr)
+    {
+        // Transform screen coordinates to game coordinates
+        int gameX, gameY;
+        PillarboxedState::ScreenToGame(lpPoint->x, lpPoint->y, gameX, gameY);
+
+        lpPoint->x = gameX;
+        lpPoint->y = gameY;
+    }
+
+    return result;
+}
+
+BOOL Win32AToWAdapter::SetCursorPosHook(int X, int Y)
+{
+    // Only apply pillarboxed coordinate transformation if feature is enabled
+    if (RuntimeConfig::PillarboxedFullscreen() && PillarboxedState::g_pillarboxedActive)
+    {
+        // Transform game coordinates to screen coordinates
+        int screenX, screenY;
+        PillarboxedState::GameToScreen(X, Y, screenX, screenY);
+
+        return SetCursorPos(screenX, screenY);
+    }
+
+    return SetCursorPos(X, Y);
+}
+
+BOOL Win32AToWAdapter::GetClientRectHook(HWND hWnd, LPRECT lpRect)
+{
+    BOOL result = GetClientRect(hWnd, lpRect);
+
+    // In pillarboxed mode, return the game resolution instead of actual window size
+    // This prevents the game from caching the large screen resolution
+    // Only do this if pillarboxedFullscreen is enabled in config
+    if (result && RuntimeConfig::PillarboxedFullscreen() && PillarboxedState::g_pillarboxedActive && hWnd == PillarboxedState::g_mainGameWindow && lpRect)
+    {
+        winapi_log("GetClientRect: hWnd=0x%p, actual=%dx%d -> returning game res %dx%d",
+            hWnd, lpRect->right, lpRect->bottom,
+            PillarboxedState::g_gameWidth, PillarboxedState::g_gameHeight);
+
+        lpRect->left = 0;
+        lpRect->top = 0;
+        lpRect->right = PillarboxedState::g_gameWidth;
+        lpRect->bottom = PillarboxedState::g_gameHeight;
+    }
+
+    return result;
 }
 
 HRESULT Win32AToWAdapter::DirectDrawEnumerateAHook(LPDDENUMCALLBACKA lpCallback, LPVOID lpContext)

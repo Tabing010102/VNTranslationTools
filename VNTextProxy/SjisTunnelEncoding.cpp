@@ -18,12 +18,17 @@ wstring SjisTunnelEncoding::Decode(const char* pText, int count)
 
         if (IsSjisHighByte(highByte))
         {
-            lowByte = pText[i++];
-            if (lowByte == 0)
-                break;
+            // Reject an incomplete pair without consuming the terminator or
+            // reading past an explicitly bounded string.
+            if ((count >= 0 && i >= count) || pText[i] == '\0')
+            {
+                result += L'?';
+                continue;
+            }
 
+            lowByte = pText[i++];
             int mappingIdx = TunnelCharToMappingIndex((WORD)((highByte << 8) | lowByte));
-            if (mappingIdx >= 0)
+            if (mappingIdx >= 0 && static_cast<size_t>(mappingIdx) < Mappings.size())
             {
                 result += Mappings[mappingIdx];
                 continue;
@@ -31,8 +36,9 @@ wstring SjisTunnelEncoding::Decode(const char* pText, int count)
         }
 
         int charLength = lowByte == 0 ? 1 : 2;
-        wchar_t wc;
-        MultiByteToWideChar(932, 0, pText + i - charLength, charLength, &wc, 1);
+        wchar_t wc = L'?';
+        if (MultiByteToWideChar(932, MB_ERR_INVALID_CHARS, pText + i - charLength, charLength, &wc, 1) == 0)
+            wc = L'?';
         result += wc;
     }
     return result;
@@ -56,18 +62,18 @@ string SjisTunnelEncoding::Encode(const wchar_t* pText, int count)
     {
         wchar_t widechar = pText[i++];
         char multibyte[2];
-        BOOL failed;
+        BOOL failed = FALSE;
         int multibyteLength = WideCharToMultiByte(932, WC_NO_BEST_FIT_CHARS, &widechar, 1, multibyte, sizeof(multibyte), nullptr, &failed);
-        if (failed || multibyte[0] >= 0xF0)
+        if (multibyteLength == 0 || failed || static_cast<BYTE>(multibyte[0]) >= 0xF0)
         {
             auto it = find(Mappings.begin(), Mappings.end(), widechar);
             int mappingIdx;
             if (it == Mappings.end())
             {
-                Mappings.push_back(widechar);
-                mappingIdx = Mappings.size() - 1;
-                if (mappingIdx == 0x3B * (0x40 - sizeof(LowBytesToAvoid) - 1))
+                mappingIdx = static_cast<int>(Mappings.size());
+                if (mappingIdx >= 0x3B * (0x40 - sizeof(LowBytesToAvoid) - 1))
                     throw exception("SJIS tunnel limit exceeded");
+                Mappings.push_back(widechar);
             }
             else
             {
@@ -87,6 +93,51 @@ string SjisTunnelEncoding::Encode(const wchar_t* pText, int count)
 string SjisTunnelEncoding::Encode(const wstring& str)
 {
     return Encode(str.c_str());
+}
+
+bool SjisTunnelEncoding::HasMappings()
+{
+    Init();
+    return FileMappingCount != 0;
+}
+
+bool SjisTunnelEncoding::IsMappedTunnelChar(WORD tunnelChar)
+{
+    Init();
+    int index = TunnelCharToMappingIndex(tunnelChar);
+    return index >= 0 && static_cast<size_t>(index) < FileMappingCount;
+}
+
+bool SjisTunnelEncoding::ContainsTunnelCharacters(const char* pText)
+{
+    if (pText == nullptr || !HasMappings())
+        return false;
+
+    __try
+    {
+        const BYTE* p = reinterpret_cast<const BYTE*>(pText);
+        for (int i = 0; i < 4095 && p[i] != 0; ++i)
+        {
+            BYTE highByte = p[i];
+            if (!IsSjisHighByte(highByte))
+                continue;
+
+            BYTE lowByte = p[i + 1];
+            if (lowByte == 0)
+                break;
+
+            if (IsMappedTunnelChar(static_cast<WORD>((highByte << 8) | lowByte)))
+                return true;
+
+            ++i;
+        }
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+
+    return false;
 }
 
 void SjisTunnelEncoding::PatchGameLookupTable()
@@ -135,10 +186,20 @@ void SjisTunnelEncoding::Init()
         return;
 
     fseek(pFile, 0, SEEK_END);
-    int fileSize = ftell(pFile);
-    fseek(pFile, 0, SEEK_SET);
-    Mappings.resize(fileSize / sizeof(wchar_t));
-    fread(Mappings.data(), sizeof(wchar_t), Mappings.size(), pFile);
+    long fileSize = ftell(pFile);
+    constexpr size_t capacity = 0x3B * (0x40 - sizeof(LowBytesToAvoid) - 1);
+    if (fileSize > 0 && fileSize % sizeof(wchar_t) == 0
+        && fileSize / sizeof(wchar_t) <= capacity && fseek(pFile, 0, SEEK_SET) == 0)
+    {
+        Mappings.resize(fileSize / sizeof(wchar_t));
+        if (fread(Mappings.data(), sizeof(wchar_t), Mappings.size(), pFile) == Mappings.size()
+            && std::none_of(Mappings.begin(), Mappings.end(), [](wchar_t ch) {
+                return ch == 0 || (ch >= 0xD800 && ch <= 0xDFFF);
+            }))
+            FileMappingCount = Mappings.size();
+        else
+            Mappings.clear();
+    }
     fclose(pFile);
 }
 
@@ -167,13 +228,14 @@ int SjisTunnelEncoding::TunnelCharToMappingIndex(WORD tunnelChar)
 
     int highIdx = highByte < 0xA0 ? highByte - 0x81 : 0x1F + (highByte - 0xE0);
 
-    int lowIdx = lowByte;
-    for (int i = sizeof(LowBytesToAvoid) - 1; i >= 0; i--)
+    int lowIdx = lowByte - 1;
+    for (BYTE reserved : LowBytesToAvoid)
     {
-        if (lowIdx > LowBytesToAvoid[i])
+        if (lowByte == reserved)
+            return -1;
+        if (lowByte > reserved)
             lowIdx--;
     }
-    lowIdx--;
     
     return highIdx * (0x40 - sizeof(LowBytesToAvoid) - 1) + lowIdx;
 }

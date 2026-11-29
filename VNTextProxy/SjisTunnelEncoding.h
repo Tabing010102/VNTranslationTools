@@ -9,6 +9,12 @@ public:
     static std::string Encode(const wchar_t* pText, int count = -1);
     static std::string Encode(const std::wstring& str);
 
+    static bool HasMappings();
+    static bool IsMappedTunnelChar(WORD tunnelChar);
+    static bool IsSjisHighByte(BYTE byte);
+    // Pairs defined in sjis_ext.bin are not supported by PAL's bitmap font.
+    static bool ContainsTunnelCharacters(const char* pText);
+
     static void PatchGameLookupTable();
 
 private:
@@ -16,9 +22,8 @@ private:
 
     static WORD MappingIndexToTunnelChar(int index);
     static int TunnelCharToMappingIndex(WORD tunnelChar);
-    static bool IsSjisHighByte(BYTE byte);
-
     static inline bool Initialized{};
+    static inline size_t FileMappingCount{};
     static inline std::vector<wchar_t> Mappings{};
 
     static inline BYTE LowBytesToAvoid[] = { '\t', '\n', '\r', ' ', ',' };

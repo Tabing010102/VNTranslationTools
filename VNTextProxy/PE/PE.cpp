@@ -11,10 +11,18 @@ vector<PE::Section> PE::GetSections(HMODULE hModule)
     vector<Section> sections;
     for (int i = 0; i < pNtHeaders->FileHeader.NumberOfSections; i++)
     {
+        // Only VirtualSize bytes are mapped. SizeOfRawData can be larger:
+        // Enigma Virtual Box keeps its embedded files in raw data past the
+        // mapped part of its section, beyond the end of the image.
+        DWORD size = pSectionHeaders[i].Misc.VirtualSize != 0 ? pSectionHeaders[i].Misc.VirtualSize : pSectionHeaders[i].SizeOfRawData;
+        DWORD imageSize = pNtHeaders->OptionalHeader.SizeOfImage;
+        DWORD start = pSectionHeaders[i].VirtualAddress;
+        size = start < imageSize ? min(size, imageSize - start) : 0;
+
         Section section
         {
-            .Start = (BYTE*)hModule + pSectionHeaders[i].VirtualAddress,
-            .Size = (int)pSectionHeaders[i].SizeOfRawData,
+            .Start = (BYTE*)hModule + start,
+            .Size = (int)size,
             .Characteristics = pSectionHeaders[i].Characteristics
         };
         memcpy(section.Name, pSectionHeaders[i].Name, 8);

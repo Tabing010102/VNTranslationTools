@@ -1,0 +1,35 @@
+{
+  // 《恋咲く都に愛の約束を ～Annaffiare～》中文补丁配置。
+  // 与 VNTextProxy（winmm.dll）和 VNTextPatch 共用；放在 KOISOKU1.exe / KOISOKU.exe 同一目录。
+  // 非日文系统上，同目录有 LoaderDll.dll 和 LocaleEmulator.dll 时，代理会以日文区域重新启动游戏。
+
+  // *** VNTextProxy-only settings (winmm.dll)
+  "debugLogging": true,
+  "enableFontSubstitution": true,
+  // 思源黑体已覆盖日文，不再切换到游戏的 ＭＳ 明朝/ゴシック 或 PAL 位图字体。
+  // 设置 fontFaces 后此项无论取值都不生效。
+  "japaneseFontFallback": false,
+  // VNTextPatch 改写 SCRIPT.SRC 的固定偏移；本作偏移不匹配，回写时只会给出警告。
+  "fontYSpacingBetweenLines": 7,
+  // 字形上移像素数。思源黑体按 em 框报告 ascent，基线已与原 MS 字体一致，不需要上移。
+  "fontYTopPosDecrease": 0,
+  "graphicsMode": "dx9",
+
+  // *** VNTextPatch-only settings
+  // 0 = 回写时不插入 <br>。KOISOKU1 按字号固定步进逐字换行，中文交给引擎处理。
+  "proportionalLineWidth": 0,
+  // 同 fontYSpacingBetweenLines，本作偏移不匹配。
+  "maxLineWidth": 570,
+  "numLinesWarnThreshold": 4,
+
+  // *** Shared text settings
+  // 随补丁附带、放在游戏目录的字体文件，只在本进程内加载，不需要安装到系统。
+  "fontFiles": ["SourceHanSansCN-Medium.otf"],
+  // 所有文本（正文、名字、注音、选项、履历、等宽文本、缺字回退）统一使用的字体族名，由 fontFiles 提供。
+  // 必须写完整族名；只写 "Source Han Sans CN" 会选到 Regular。
+  // 系统若已安装同族名字体，GDI 会优先用系统那份；dll_proxy.log 会记录实际使用的是哪一份。
+  "fontFaces": ["Source Han Sans CN Medium"],
+  // 字号按 em 计算，与原 ＭＳ 字体相同；KOISOKU1 的全角步进固定等于字号，
+  // 因此保持 0，字形大小和宽度都与原版一致（正文 28px，注音 6px）。
+  "fontHeightIncrease": 0
+}
