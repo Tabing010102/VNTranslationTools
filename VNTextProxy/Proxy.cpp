@@ -3,46 +3,52 @@
 void Proxy::Init(HMODULE hProxy)
 {
     ProxyModuleHandle = hProxy;
-
-    wchar_t path[MAX_PATH];
-    GetSystemDirectory(path, MAX_PATH);
-    wcscat_s(path, L"\\d2d1.dll");
-    OriginalModuleHandle = LoadLibrary(path);
+    
+    wchar_t realDllPath[MAX_PATH];
+    GetSystemDirectory(realDllPath, MAX_PATH);
+    wcscat_s(realDllPath, L"\\version.dll");
+    OriginalModuleHandle = LoadLibrary(realDllPath);
     if (OriginalModuleHandle == nullptr)
     {
-        MessageBox(nullptr, L"Cannot load original D2D1 library", L"Proxy", MB_ICONERROR);
+        MessageBox(nullptr, L"Cannot load original version.dll library", L"Proxy", MB_ICONERROR);
         ExitProcess(0);
     }
 
 #define RESOLVE(fn) Original##fn = reinterpret_cast<decltype(Original##fn)>(GetProcAddress(OriginalModuleHandle, #fn))
-
-    RESOLVE(D2D1ComputeMaximumScaleFactor);
-    RESOLVE(D2D1ConvertColorSpace);
-    RESOLVE(D2D1CreateDevice);
-    RESOLVE(D2D1CreateDeviceContext);
-    RESOLVE(D2D1CreateFactory);
-    RESOLVE(D2D1GetGradientMeshInteriorPointsFromCoonsPatch);
-    RESOLVE(D2D1InvertMatrix);
-    RESOLVE(D2D1IsMatrixInvertible);
-    RESOLVE(D2D1MakeRotateMatrix);
-    RESOLVE(D2D1MakeSkewMatrix);
-    RESOLVE(D2D1SinCos);
-    RESOLVE(D2D1Tan);
-    RESOLVE(D2D1Vec3Length);
-
+    RESOLVE(GetFileVersionInfoA);
+    RESOLVE(GetFileVersionInfoByHandle);
+    RESOLVE(GetFileVersionInfoExA);
+    RESOLVE(GetFileVersionInfoExW);
+    RESOLVE(GetFileVersionInfoSizeA);
+    RESOLVE(GetFileVersionInfoSizeExA);
+    RESOLVE(GetFileVersionInfoSizeExW);
+    RESOLVE(GetFileVersionInfoSizeW);
+    RESOLVE(GetFileVersionInfoW);
+    RESOLVE(VerFindFileA);
+    RESOLVE(VerFindFileW);
+    RESOLVE(VerInstallFileA);
+    RESOLVE(VerInstallFileW);
+    RESOLVE(VerLanguageNameA);
+    RESOLVE(VerLanguageNameW);
+    RESOLVE(VerQueryValueA);
+    RESOLVE(VerQueryValueW);
 #undef RESOLVE
 }
 
-__declspec(naked) void FakeD2D1ComputeMaximumScaleFactor()  { _asm { jmp [Proxy::OriginalD2D1ComputeMaximumScaleFactor] } }
-__declspec(naked) void FakeD2D1ConvertColorSpace()          { _asm { jmp [Proxy::OriginalD2D1ConvertColorSpace] } }
-__declspec(naked) void FakeD2D1CreateDevice()               { _asm { jmp [Proxy::OriginalD2D1CreateDevice] } }
-__declspec(naked) void FakeD2D1CreateDeviceContext()        { _asm { jmp [Proxy::OriginalD2D1CreateDeviceContext] } }
-__declspec(naked) void FakeD2D1CreateFactory()              { _asm { jmp [Proxy::OriginalD2D1CreateFactory] } }
-__declspec(naked) void FakeD2D1GetGradientMeshInteriorPointsFromCoonsPatch() { _asm { jmp [Proxy::OriginalD2D1GetGradientMeshInteriorPointsFromCoonsPatch] } }
-__declspec(naked) void FakeD2D1InvertMatrix()               { _asm { jmp [Proxy::OriginalD2D1InvertMatrix] } }
-__declspec(naked) void FakeD2D1IsMatrixInvertible()         { _asm { jmp [Proxy::OriginalD2D1IsMatrixInvertible] } }
-__declspec(naked) void FakeD2D1MakeRotateMatrix()           { _asm { jmp [Proxy::OriginalD2D1MakeRotateMatrix] } }
-__declspec(naked) void FakeD2D1MakeSkewMatrix()             { _asm { jmp [Proxy::OriginalD2D1MakeSkewMatrix] } }
-__declspec(naked) void FakeD2D1SinCos()                     { _asm { jmp [Proxy::OriginalD2D1SinCos] } }
-__declspec(naked) void FakeD2D1Tan()                        { _asm { jmp [Proxy::OriginalD2D1Tan] } }
-__declspec(naked) void FakeD2D1Vec3Length()                 { _asm { jmp [Proxy::OriginalD2D1Vec3Length] } }
+__declspec(naked) void FakeGetFileVersionInfoA()        { __asm { jmp [Proxy::OriginalGetFileVersionInfoA] } }
+__declspec(naked) void FakeGetFileVersionInfoByHandle() { __asm { jmp [Proxy::OriginalGetFileVersionInfoByHandle] } }
+__declspec(naked) void FakeGetFileVersionInfoExA()      { __asm { jmp [Proxy::OriginalGetFileVersionInfoExA] } }
+__declspec(naked) void FakeGetFileVersionInfoExW()      { __asm { jmp [Proxy::OriginalGetFileVersionInfoExW] } }
+__declspec(naked) void FakeGetFileVersionInfoSizeA()    { __asm { jmp [Proxy::OriginalGetFileVersionInfoSizeA] } }
+__declspec(naked) void FakeGetFileVersionInfoSizeExA()  { __asm { jmp [Proxy::OriginalGetFileVersionInfoSizeExA] } }
+__declspec(naked) void FakeGetFileVersionInfoSizeExW()  { __asm { jmp [Proxy::OriginalGetFileVersionInfoSizeExW] } }
+__declspec(naked) void FakeGetFileVersionInfoSizeW()    { __asm { jmp [Proxy::OriginalGetFileVersionInfoSizeW] } }
+__declspec(naked) void FakeGetFileVersionInfoW()        { __asm { jmp [Proxy::OriginalGetFileVersionInfoW] } }
+__declspec(naked) void FakeVerFindFileA()               { __asm { jmp [Proxy::OriginalVerFindFileA] } }
+__declspec(naked) void FakeVerFindFileW()               { __asm { jmp [Proxy::OriginalVerFindFileW] } }
+__declspec(naked) void FakeVerInstallFileA()            { __asm { jmp [Proxy::OriginalVerInstallFileA] } }
+__declspec(naked) void FakeVerInstallFileW()            { __asm { jmp [Proxy::OriginalVerInstallFileW] } }
+__declspec(naked) void FakeVerLanguageNameA()           { __asm { jmp [Proxy::OriginalVerLanguageNameA] } }
+__declspec(naked) void FakeVerLanguageNameW()           { __asm { jmp [Proxy::OriginalVerLanguageNameW] } }
+__declspec(naked) void FakeVerQueryValueA()             { __asm { jmp [Proxy::OriginalVerQueryValueA] } }
+__declspec(naked) void FakeVerQueryValueW()             { __asm { jmp [Proxy::OriginalVerQueryValueW] } }

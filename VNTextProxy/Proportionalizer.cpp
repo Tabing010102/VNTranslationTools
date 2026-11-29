@@ -9,8 +9,22 @@ void Proportionalizer::Init()
 
 int Proportionalizer::MeasureStringWidth(const wstring& str, int fontSize)
 {
-    Font* pFont = FontManager.FetchFont(LastFontName, fontSize, false, false, false);
+    Font* pFont = FetchFontForFace(LastFontName, fontSize, false, false, false);
     return pFont->MeasureStringWidth(str);
+}
+
+Font* Proportionalizer::FetchFontForFace(const wstring& faceName, int height, bool bold, bool italic, bool underline)
+{
+    return FontManager.FetchFont(faceName, height, bold, italic, underline, GetFontCharset(faceName));
+}
+
+BYTE Proportionalizer::GetFontCharset(const wstring& faceName)
+{
+    // Locale Emulator makes DEFAULT_CHARSET resolve to SHIFTJIS_CHARSET.
+    // SimHei/黑体 has no Japanese charset, so GDI otherwise substitutes a Japanese face.
+    return faceName == CustomFontName &&
+        (_wcsicmp(faceName.c_str(), L"SimHei") == 0 || faceName == L"黑体")
+        ? GB2312_CHARSET : DEFAULT_CHARSET;
 }
 
 bool Proportionalizer::AdaptRenderArgs(const wchar_t* pText, int length, int fontSize, int& x, int& y)
@@ -29,7 +43,7 @@ bool Proportionalizer::AdaptRenderArgs(const wchar_t* pText, int length, int fon
     if (HandleFormattingCode(currentChar))
         return false;
 
-    Font* pFont = FontManager.FetchFont(LastFontName, fontSize, Bold, Italic, Underline);
+    Font* pFont = FetchFontForFace(LastFontName, fontSize, Bold, Italic, Underline);
 
     if (x == 0 || x < lastMonospaceX - 4 || abs(y - lastMonospaceY) > 4)
     {

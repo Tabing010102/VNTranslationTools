@@ -1,4 +1,5 @@
 ﻿#include "pch.h"
+#include "MercuriaAuthFix.h"
 
 void* OriginalEntryPoint;
 
@@ -16,17 +17,28 @@ __declspec(naked) void EntryPointHook()
 void Initialize()
 {
     if (OriginalEntryPoint != nullptr)
+    {
+        DetourTransactionBegin();
+        DetourUpdateThread(GetCurrentThread());
         DetourDetach(&OriginalEntryPoint, &EntryPointHook);
+        DetourTransactionCommit();
+    }
 
-    // Uncomment for games that only work in a Japanese locale
-    // (and include LoaderDll.dll and LocaleEmulator.dll from https://github.com/xupefei/Locale-Emulator/releases)
-    /*
-    if (GetACP() != 932)
+    // The original Kirikiri build expects Japanese ACP/locale values. If the
+    // bundled Locale Emulator core is present, start a Japanese-locale child
+    // before the engine initializes. Missing/broken LE files are non-fatal;
+    // the regular ANSI and font hooks below still handle Chinese systems.
+    const bool relaunched = LocaleEmulator::ConsumeRelaunchMarker();
+    if (GetACP() != 932 && !relaunched)
     {
         if (LocaleEmulator::Relaunch())
+        {
+            TerminateProcess(GetCurrentProcess(), 0);
             ExitProcess(0);
+        }
     }
-    //*/
+
+    MercuriaAuthFix::Install();
 
     CompilerHelper::Init();
     Win32AToWAdapter::Init();
