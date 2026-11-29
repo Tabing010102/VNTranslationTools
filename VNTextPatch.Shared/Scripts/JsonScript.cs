@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using Newtonsoft.Json;
 
@@ -58,21 +59,39 @@ namespace VNTextPatch.Shared.Scripts
                         }
                         pendingEntry.Names.Add(str.Text);
                     }
+
+                    if (!string.IsNullOrEmpty(str.Chapter))
+                        pendingEntry.Chapter = str.Chapter;
                 }
                 else
                 {
                     if (pendingEntry != null)
                     {
                         pendingEntry.Message = str.Text;
+                        if (!string.IsNullOrEmpty(str.Chapter))
+                            pendingEntry.Chapter = str.Chapter;
                         entries.Add(pendingEntry);
                         pendingEntry = null;
                     }
                     else
                     {
-                        entries.Add(new Entry { Message = str.Text });
+                        entries.Add(new Entry
+                        {
+                            Message = str.Text,
+                            Chapter = string.IsNullOrEmpty(str.Chapter) ? null : str.Chapter
+                        });
                     }
                 }
             }
+
+            HashSet<string> chapters = new HashSet<string>();
+            foreach (Entry entry in entries)
+            {
+                if (!string.IsNullOrEmpty(entry.Chapter))
+                    chapters.Add(entry.Chapter);
+            }
+            if (chapters.Count > 0)
+                Console.WriteLine($"Chapters: {chapters.Count}");
 
             using Stream stream = File.Open(location.ToFilePath(), FileMode.Create);
             using StreamWriter writer = new StreamWriter(stream);
@@ -82,6 +101,16 @@ namespace VNTextPatch.Shared.Scripts
 
         private class Entry
         {
+            // Metadata from a SoftPal scenario-title syscall. Insert ignores it, so an
+            // older flat JSON file still round-trips and editing this field does not
+            // rewrite the title stored in TEXT.DAT.
+            [JsonProperty("chapter", NullValueHandling = NullValueHandling.Ignore)]
+            public string Chapter
+            {
+                get;
+                set;
+            }
+
             [JsonProperty("name", NullValueHandling = NullValueHandling.Ignore)]
             public string Name
             {

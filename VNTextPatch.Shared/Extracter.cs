@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using VNTextPatch.Shared.Util;
 
 namespace VNTextPatch.Shared
 {
@@ -40,6 +41,7 @@ namespace VNTextPatch.Shared
                 throw new FileNotFoundException($"{inputScriptName} does not exist in {_inputCollection.Name}");
 
             _inputScript.Load(new ScriptLocation(_inputCollection, inputScriptName));
+
             List<ScriptString> strings = _inputScript.GetStrings().ToList();
             if (strings.Count == 0)
                 return;
@@ -60,7 +62,7 @@ namespace VNTextPatch.Shared
         {
             foreach (string inputScriptName in _inputCollection.Scripts)
             {
-                Console.WriteLine(inputScriptName);
+                if (RuntimeConfig.DebugLogging) Console.WriteLine(inputScriptName);
 
                 string textScriptName;
                 if (!string.IsNullOrEmpty(_inputScript.Extension))

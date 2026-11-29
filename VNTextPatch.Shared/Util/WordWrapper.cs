@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -9,10 +9,22 @@ namespace VNTextPatch.Shared.Util
     internal abstract class WordWrapper
     {
         private static readonly char[] LineBreakChars = { ' ', '-' };
+        private static int _longTextboxCount = 0;
+
+        public static void PrintSummary()
+        {
+            if (_longTextboxCount > 0)
+            {
+                Console.WriteLine($"\u001b[93mNumber of overly long textboxes:\u001b[0m {_longTextboxCount}");
+                _longTextboxCount = 0;
+            }
+        }
 
         public string Wrap(string text, Regex controlCodePattern = null, string lineBreak = "\r\n")
         {
             StringBuilder result = new StringBuilder();
+
+            int numLines = 0;
 
             foreach (string line in text.Split(new[] { lineBreak }, StringSplitOptions.None))
             {
@@ -22,8 +34,15 @@ namespace VNTextPatch.Shared.Util
                     if (lineEndPos == lineStartPos)
                         continue;
 
+                    numLines++;
+
                     if (result.Length > 0)
+                    {
                         result.Append(lineBreak);
+                    }
+
+                    if (numLines >= 5)
+                        goto NestedBreak; // Cut off text after 4th line to prevent crashing
 
                     result.Append(line, lineStartPos, lineEndPos - lineStartPos);
 
@@ -33,6 +52,13 @@ namespace VNTextPatch.Shared.Util
                         lineStartPos++;
                     }
                 }
+            }
+        NestedBreak:
+
+            if (numLines >= RuntimeConfig.NumLinesWarnThreshold)
+            {
+                _longTextboxCount++;
+                Console.WriteLine("\u001b[93mWarning: " + numLines + " lines in:\u001b[0m " + result.ToString().Replace("<br>", "\n"));
             }
 
             return result.ToString();
@@ -76,6 +102,15 @@ namespace VNTextPatch.Shared.Util
 
         public IEnumerable<int> GetWrapPositions(string text)
         {
+            // A line width of 0 leaves wrapping to the engine, e.g. SoftPal,
+            // which already breaks CJK text between any two characters.
+            if (LineWidth <= 0)
+            {
+                if (text.Length > 0)
+                    yield return text.Length;
+                yield break;
+            }
+
             int lineStartPos = 0;
             int lineEndPos;
             while (lineStartPos < text.Length)

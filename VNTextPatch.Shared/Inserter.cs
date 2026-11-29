@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using VNTextPatch.Shared.Util;
 
 namespace VNTextPatch.Shared
 {
@@ -47,13 +48,15 @@ namespace VNTextPatch.Shared
 
             _outputCollection.Add(outputScriptName);
             _inputOutputScript.WritePatched(strings, new ScriptLocation(_outputCollection, outputScriptName));
+
+            WordWrapper.PrintSummary();
         }
 
         public void InsertAll()
         {
             foreach (string inputScriptName in _inputCollection.Scripts)
             {
-                Console.WriteLine(inputScriptName);
+                if (RuntimeConfig.DebugLogging) Console.WriteLine(inputScriptName);
 
                 string textScriptName;
                 if (!string.IsNullOrEmpty(_inputOutputScript.Extension))
@@ -71,6 +74,8 @@ namespace VNTextPatch.Shared
                     AddInputScriptMessageCount(inputScriptName);
                 }
             }
+
+            WordWrapper.PrintSummary();
         }
 
         private void AddInputScriptMessageCount(string scriptName)

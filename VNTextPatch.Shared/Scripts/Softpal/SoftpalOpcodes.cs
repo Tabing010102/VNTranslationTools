@@ -232,5 +232,10 @@ namespace VNTextPatch.Shared.Scripts.Softpal
         public const short TextWA = 0x0097;
         public const short TextN = 0x0098;
         public const short TextCat = 0x0099;
+
+        // First immediate of syscall, not an opcode. A scenario function pushes its
+        // scene title and then invokes this. Annaffiare uses it once per chapter,
+        // with titles such as "００　共通ルート　０１".
+        public const int ScenarioTitleSyscall = 0x000F0002;
     }
 }

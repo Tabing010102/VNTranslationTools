@@ -52,7 +52,11 @@ namespace VNTextPatch.Shared.Scripts.Softpal
 
                 if (IsMessageInstruction(instr))
                 {
-                    HandleMessageInstruction();
+                    HandleMessageInstruction(false, instr);
+                }
+                else if (IsMergedLogInstruction(instr))
+                {
+                    HandleMessageInstruction(true, instr);
                 }
                 else if (_opcodeHandlers.TryGetValue(instr.Opcode, out Action<Instruction> handler))
                 {
@@ -67,6 +71,7 @@ namespace VNTextPatch.Shared.Scripts.Softpal
         }
 
         public event Action<int, ScriptStringType> TextAddressEncountered;
+        public event Action<int> ScenarioTitleEncountered;
 
         private void FindUserMessageFunctions()
         {
@@ -192,17 +197,74 @@ namespace VNTextPatch.Shared.Scripts.Softpal
                     HandleSelectChoiceInstruction(instr);
                     break;
 
+                case 0x2001C:
+                    HandleSetTextColorInstruction(instr);
+                    break;
+
+                case SoftpalOpcodes.ScenarioTitleSyscall:
+                    HandleScenarioTitleInstruction(instr);
+                    break;
+
                 default:
                     _stack.Clear();
                     break;
             }
         }
 
-        private void HandleMessageInstruction()
+        private void HandleScenarioTitleInstruction(Instruction instr)
         {
             try
             {
-                if (_stack.Count < 4)
+                // The title literal is the last positive address pushed before the syscall.
+                // A zero literal is also on the stack and is not a TEXT.DAT address.
+                foreach (Operand operand in _stack)
+                {
+                    if (operand.Type == OperandType.Literal && operand.Value > 0)
+                    {
+                        ScenarioTitleEncountered?.Invoke(operand.Offset);
+                        break;
+                    }
+                }
+            }
+            finally
+            {
+                _stack.Clear();
+                _variables.Clear();
+            }
+        }
+
+        private void HandleSetTextColorInstruction(Instruction instr)
+        {
+            try
+            {
+                if (_stack.Count < 2)
+                    return;
+                _stack.Pop(); // color
+                Operand speakerName = _stack.Pop();
+                if (IoExtensions.DisableNameColors == 0)
+                {
+                    TextAddressEncountered?.Invoke(speakerName.Offset, ScriptStringType.Message);
+                }
+            }
+            finally
+            {
+                _stack.Clear();
+                _variables.Clear();
+            }
+        }
+
+        private void HandleMessageInstruction(bool logOnly, Instruction instr)
+        {
+            try
+            {
+                // The stock version of VNTranslationTools had the minimum stack count at 4,
+                // but I've observed some valid messages with a stack count of 3.
+                //
+                // So in this fork, this defaults to 3, but can be set back to 4 with --minStackCount=4
+                //
+                // Note that extraction and insertion must both use the same value here, as
+                // it affects the total number of lines in the script.
+                if (_stack.Count < IoExtensions.SoftpalMessageMinStackCount)
                     return;
 
                 Operand number = _stack.Pop();
@@ -211,11 +273,35 @@ namespace VNTextPatch.Shared.Scripts.Softpal
                 if (name.Type != OperandType.Literal || message.Type != OperandType.Literal)
                     return;
 
+                // Syscall opcodes 0x20012 and 0x20013 are exclusively used for split-textbox
+                // message parts (part 1 and part 2 respectively). They always follow a merged
+                // log instruction (0x20014). Regular messages use other opcodes (0x20002, etc).
+                bool isSplitPart = !logOnly
+                    && instr.Opcode == SoftpalOpcodes.Syscall
+                    && (instr.Operands[0].RawValue == 0x20012 || instr.Operands[0].RawValue == 0x20013);
+
+                ScriptStringType nameType, messageType;
+                if (logOnly)
+                {
+                    nameType = ScriptStringType.LogCharacterName;
+                    messageType = ScriptStringType.LogMessage;
+                }
+                else if (isSplitPart)
+                {
+                    nameType = ScriptStringType.SplitCharacterName;
+                    messageType = ScriptStringType.SplitMessage;
+                }
+                else
+                {
+                    nameType = ScriptStringType.CharacterName;
+                    messageType = ScriptStringType.Message;
+                }
+
                 if (name.Value >= 0)
-                    TextAddressEncountered?.Invoke(name.Offset, ScriptStringType.CharacterName);
+                    TextAddressEncountered?.Invoke(name.Offset, nameType);
 
                 if (message.Value >= 0)
-                    TextAddressEncountered?.Invoke(message.Offset, ScriptStringType.Message);
+                    TextAddressEncountered?.Invoke(message.Offset, messageType);
             }
             finally
             {
@@ -241,6 +327,13 @@ namespace VNTextPatch.Shared.Scripts.Softpal
             }
         }
 
+        private static bool IsMergedLogInstruction(Instruction instr)
+        {
+            // This extra opcode is for message-log-only merged lines for split messageboxes in SoftPal. Messageboxes can be split when the first half of the line
+            // appears more slowly than the second half. In these cases, TEXT.DAT additionally contains a separate line (right before) that provides the entire merged line.
+            return instr.Opcode == SoftpalOpcodes.Syscall && instr.Operands[0].RawValue == 0x20014;
+        }
+
         private static bool IsMessageInstruction(Instruction instr)
         {
             switch (instr.Opcode)
@@ -262,6 +355,7 @@ namespace VNTextPatch.Shared.Scripts.Softpal
                         case 0x20011:
                         case 0x20012:
                         case 0x20013:
+//                        case 0x20014:
                             return true;
 
                         default:
